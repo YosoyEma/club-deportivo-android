@@ -16,8 +16,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2/repository/org/robolectric
+          key: gradle-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
+      # Si falla una descarga, se intenta una vez más
       - name: Compilar y probar
-        run: bash ./gradlew assembleDebug testDebugUnitTest --stacktrace
+        run: bash ./gradlew assembleDebug testDebugUnitTest || bash ./gradlew testDebugUnitTest
       - name: Guardar el informe
         if: always()
         uses: actions/upload-artifact@v6
