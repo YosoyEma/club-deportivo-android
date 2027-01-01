@@ -3,7 +3,7 @@
 ## Datos de la ejecución
 
 - Proyecto: ClubDeportivo.
-- Responsable de la ejecución manual: Matías Sebastián Barrientos.
+- Responsable de la ejecución manual: un integrante del grupo.
 - Fecha de ejecución: 06/11/2026.
 - Rama de trabajo: `pruebas-tercera-entrega-seba`, creada desde `main`.
 - Entorno: Android Studio, emulador Medium Phone API 37.0.

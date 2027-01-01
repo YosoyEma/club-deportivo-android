@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.time.LocalDate
 
 class AdminSQLiteOpenHelper(
     context: Context?
@@ -16,17 +17,15 @@ class AdminSQLiteOpenHelper(
     }
 
     override fun onCreate(db: SQLiteDatabase?) {
-        // Crea las tablas de la primera versión,
-        // conservadas temporalmente hasta adaptar los métodos al nuevo modelo SQLite.
         db?.execSQL(CREATE_TABLE_USUARIOS)
-        db?.execSQL(CREATE_TABLE_SOCIOS)
-        db?.execSQL(CREATE_TABLE_NO_SOCIOS)
-        db?.execSQL(CREATE_TABLE_PAGOS)
-        // Carga un usuario por defecto para el empleado administrativo
-        db?.execSQL("INSERT INTO usuarios (usuario, contrasena) VALUES ('admin', '1234')")
 
+        // Carga el usuario de prueba del empleado administrativo.
+        // La contraseña no se guarda como texto.
+        db?.execSQL(
+            "INSERT INTO usuarios (usuario, contrasena) VALUES (?, ?)",
+            arrayOf<Any>("admin", Contrasenas.cifrar("1234"))
+        )
 
-        // Tablas del nuevo modelo SQLite
         db?.execSQL(CREATE_TABLE_PERSONA)
         db?.execSQL(CREATE_TABLE_SOCIO)
         db?.execSQL(CREATE_TABLE_ACTIVIDAD)
@@ -83,7 +82,10 @@ class AdminSQLiteOpenHelper(
         """.trimIndent())
 
         // Carga los datos ficticios para probar el reporte de vencimientos.
-        db?.let { DatosPruebaSQLite.cargarDatosPrueba(it) }
+        db?.let {
+            DatosPruebaSQLite.cargarDatosPrueba(it)
+            generarCuotasFaltantes(it)
+        }
 
     }
 
@@ -152,53 +154,103 @@ class AdminSQLiteOpenHelper(
 
             // Carga los datos ficticios al actualizar la base desde la versión anterior.
             db?.let { DatosPruebaSQLite.cargarDatosPrueba(it) }
+        }
 
-
+        // Versión 3: contraseñas cifradas y cuota siguiente.
+        // Las tablas de la primera versión no se borran: pueden tener datos.
+        if (oldVersion < 3) {
+            db?.let {
+                cifrarContrasenasGuardadas(it)
+                generarCuotasFaltantes(it)
+            }
         }
     }
 
 
-    /** Verifica si las credenciales de usuario y contraseña existen en SQLite */
+    /** Reemplaza por su resumen las contraseñas que estaban como texto */
+    private fun cifrarContrasenasGuardadas(db: SQLiteDatabase) {
+        val usuarios = mutableListOf<Pair<Int, String>>()
+
+        db.rawQuery("SELECT id, contrasena FROM usuarios", null).use {
+            while (it.moveToNext()) {
+                usuarios.add(it.getInt(0) to it.getString(1))
+            }
+        }
+
+        for ((id, contrasena) in usuarios) {
+            val valores = ContentValues().apply {
+                put("contrasena", Contrasenas.cifrar(contrasena))
+            }
+            db.update("usuarios", valores, "id = ?", arrayOf(id.toString()))
+        }
+    }
+
+
+    /** Genera la cuota siguiente de los socios que pagaron todas las anteriores */
+    private fun generarCuotasFaltantes(db: SQLiteDatabase) {
+        val cuotas = mutableListOf<Triple<Long, String, Double>>()
+
+        db.rawQuery(
+            """
+            SELECT idSocio, fechaVencimiento, monto
+            FROM cuota
+            WHERE pagada = 1
+              AND NOT EXISTS (
+                  SELECT 1 FROM cuota AS otra
+                  WHERE otra.idSocio = cuota.idSocio
+                  AND (otra.pagada = 0
+                      OR otra.fechaVencimiento > cuota.fechaVencimiento)
+              )
+            """.trimIndent(),
+            null
+        ).use {
+            while (it.moveToNext()) {
+                cuotas.add(Triple(it.getLong(0), it.getString(1), it.getDouble(2)))
+            }
+        }
+
+        for ((idSocio, vencimiento, monto) in cuotas) {
+            generarCuotaSiguiente(db, idSocio, vencimiento, monto)
+        }
+    }
+
+
+    /**
+     * Genera la cuota que sigue a la que venció en [vencimientoAnterior],
+     * con el valor vigente hoy o, si no hay ninguno, con el de la cuota anterior.
+     */
+    private fun generarCuotaSiguiente(
+        db: SQLiteDatabase,
+        idSocio: Long,
+        vencimientoAnterior: String,
+        montoAnterior: Double
+    ) {
+        val periodo = PeriodoCuota.siguiente(LocalDate.parse(vencimientoAnterior))
+        val monto = valorCuotaMensual(db, LocalDate.now().toString()) ?: montoAnterior
+
+        val datosCuota = ContentValues().apply {
+            put("idSocio", idSocio)
+            put("fechaInicio", periodo.inicio.toString())
+            put("fechaVencimiento", periodo.vencimiento.toString())
+            put("monto", monto)
+            put("pagada", 0)
+        }
+
+        db.insertOrThrow("cuota", null, datosCuota)
+    }
+
+
+    /** Verifica el usuario y compara la contraseña con el resumen guardado */
     fun validarUsuario(usuario: String, contrasena: String): Boolean {
         val db = readableDatabase
         val cursor = db.rawQuery(
-            "SELECT id FROM usuarios WHERE usuario = ? AND contrasena = ?",
-            arrayOf(usuario, contrasena)
+            "SELECT contrasena FROM usuarios WHERE usuario = ?",
+            arrayOf(usuario)
         )
-        val esValido = cursor.count > 0
-        cursor.close()
-        return esValido
-    }
 
-    // =========================================================================
-    // MÉTODOS DE VALIDACIÓN DE UNICIDAD (DNI y Alias)
-    // =========================================================================
-
-    /** Verifica si un DNI ya pertenece a un socio registrado */
-    fun existeDniSocio(dni: String): Boolean {
-        val db = readableDatabase
-        val cursor = db.rawQuery("SELECT id FROM socios WHERE dni = ?", arrayOf(dni))
-        val existe = cursor.count > 0
-        cursor.close()
-        return existe
-    }
-
-    /** Verifica si un Alias ya está en uso por otro socio */
-    fun existeAliasSocio(alias: String): Boolean {
-        val db = readableDatabase
-        val cursor = db.rawQuery("SELECT id FROM socios WHERE alias = ?", arrayOf(alias))
-        val existe = cursor.count > 0
-        cursor.close()
-        return existe
-    }
-
-    /** Verifica si un DNI ya pertenece a un no socio */
-    fun existeDniNoSocio(dni: String): Boolean {
-        val db = readableDatabase
-        val cursor = db.rawQuery("SELECT id FROM no_socios WHERE dni = ?", arrayOf(dni))
-        val existe = cursor.count > 0
-        cursor.close()
-        return existe
+        return cursor.use {
+            it.moveToFirst() && Contrasenas.coincide(contrasena, it.getString(0))
+        }
     }
 
     // =========================================================================
@@ -441,73 +493,9 @@ class AdminSQLiteOpenHelper(
 
 
 
-    /** Inserta un nuevo Socio en la Base de Datos (Versión anterior) **/
-    fun insertarSocio(
-        nombre: String,
-        apellido: String,
-        dni: String,
-        alias: String,
-        telefono: String,
-        aptoFisico: Int,
-        actividad: String,
-        fechaAlta: String,
-        estado: String
-    ): Long {
-        val db = writableDatabase
-        val values = ContentValues().apply {
-            put("nombre", nombre)
-            put("apellido", apellido)
-            put("dni", dni)
-            put("alias", alias)
-            put("telefono", telefono)
-            put("apto_fisico", aptoFisico)
-            put("actividad", actividad)
-            put("fecha_alta", fechaAlta)
-            put("estado", estado)
-        }
-        return db.insert("socios", null, values)
-    }
-
-    /** Inserta un nuevo No Socio (visitante) */
-    fun insertarNoSocio(
-        nombre: String,
-        apellido: String,
-        dni: String,
-        telefono: String,
-        actividad: String,
-        horario: String
-    ): Long {
-        val db = writableDatabase
-        val values = ContentValues().apply {
-            put("nombre", nombre)
-            put("apellido", apellido)
-            put("dni", dni)
-            put("telefono", telefono)
-            put("actividad", actividad)
-            put("horario", horario)
-        }
-        return db.insert("no_socios", null, values)
-    }
-
     // =========================================================================
     // MÉTODOS DE BÚSQUEDA Y CONSULTA
     // =========================================================================
-
-    /** Verifica si una persona ya está registrada */
-    fun existePersona(dni: String): Boolean {
-        val db = readableDatabase
-
-        val cursor = db.rawQuery(
-            "SELECT dni FROM persona WHERE dni = ?",
-            arrayOf(dni)
-        )
-
-        val existe = cursor.moveToFirst()
-        cursor.close()
-
-        return existe
-    }
-
 
     /** Obtiene las actividades disponibles con sus importes */
     fun obtenerActividades(): List<Map<String, String>> {
@@ -568,9 +556,10 @@ class AdminSQLiteOpenHelper(
 
 
     /** Obtiene el importe de la cuota mensual vigente */
-    fun obtenerValorCuotaMensual(fecha: String): Double? {
-        val db = readableDatabase
+    fun obtenerValorCuotaMensual(fecha: String): Double? =
+        valorCuotaMensual(readableDatabase, fecha)
 
+    private fun valorCuotaMensual(db: SQLiteDatabase, fecha: String): Double? {
         val cursor = db.rawQuery(
             """
             SELECT importe
@@ -648,6 +637,7 @@ class AdminSQLiteOpenHelper(
                         SELECT 1 FROM cuota
                         WHERE cuota.idSocio = socio.idSocio
                         AND cuota.pagada = 0
+                        AND cuota.fechaInicio <= date('now', 'localtime')
                     ) THEN 'Pendiente de pago'
                     ELSE 'Al día'
                 END AS estado
@@ -681,7 +671,10 @@ class AdminSQLiteOpenHelper(
     // =========================================================================
 
 
-    /** Obtiene la primera cuota pendiente de un socio */
+    /**
+     * Obtiene la primera cuota pendiente de un socio.
+     * La cuota siguiente se puede cobrar recién cuando empieza su período.
+     */
     fun obtenerCuotaPendiente(dni: String): Map<String, String>? {
         val db = readableDatabase
 
@@ -692,6 +685,7 @@ class AdminSQLiteOpenHelper(
             INNER JOIN socio ON cuota.idSocio = socio.idSocio
             WHERE socio.persona_dni = ?
               AND cuota.pagada = 0
+              AND cuota.fechaInicio <= date('now', 'localtime')
             ORDER BY cuota.fechaVencimiento ASC
             LIMIT 1
             """.trimIndent(),
@@ -811,6 +805,19 @@ class AdminSQLiteOpenHelper(
                 arrayOf(id.toString())
             )
 
+            // Al cobrar una cuota, dejar generada la del mes siguiente
+            if (esCuota) {
+                val cursorCuota = db.rawQuery(
+                    "SELECT idSocio, fechaVencimiento FROM cuota WHERE idCuota = ?",
+                    arrayOf(id.toString())
+                )
+
+                cursorCuota.use {
+                    it.moveToFirst()
+                    generarCuotaSiguiente(db, it.getLong(0), it.getString(1), importe)
+                }
+            }
+
             db.setTransactionSuccessful()
             return idPago
 
@@ -824,43 +831,6 @@ class AdminSQLiteOpenHelper(
     }
 
 
-
-    /** Registra un pago y actualiza el estado del socio si corresponde (Versión anterior) */
-    fun insertarPago(
-        dniPersona: String,
-        nombrePersona: String,
-        tipoPersona: String,
-        concepto: String,
-        medioPago: String,
-        cuotas: String,
-        monto: Double,
-        fechaPago: String,
-        fechaVencimiento: String
-    ): Long {
-        val db = writableDatabase
-        val values = ContentValues().apply {
-            put("dni_persona", dniPersona)
-            put("nombre_persona", nombrePersona)
-            put("tipo_persona", tipoPersona)
-            put("concepto", concepto)
-            put("medio_pago", medioPago)
-            put("cuotas", cuotas)
-            put("monto", monto)
-            put("fecha_pago", fechaPago)
-            put("fecha_vencimiento", fechaVencimiento)
-        }
-        val idPago = db.insert("pagos", null, values)
-
-        // Si es socio y pagó la cuota, actualiza su estado a "Al Día"
-        if (idPago != -1L && tipoPersona == "Socio") {
-            val updateValues = ContentValues().apply {
-                put("estado", "Al Día")
-            }
-            db.update("socios", updateValues, "dni = ?", arrayOf(dniPersona))
-        }
-
-        return idPago
-    }
 
     // =========================================================================
     // CONSULTA DE VENCIMIENTOS CON ORDENAMIENTO (ORDER BY)
@@ -892,6 +862,7 @@ class AdminSQLiteOpenHelper(
                         SELECT 1 FROM cuota
                         WHERE cuota.idSocio = socio.idSocio
                         AND pagada = 0
+                        AND fechaInicio <= date('now', 'localtime')
                     ) THEN 'Pendiente de Pago'
                     ELSE 'Al Día'
                 END AS estado,
@@ -899,15 +870,16 @@ class AdminSQLiteOpenHelper(
                     SELECT monto FROM cuota
                     WHERE cuota.idSocio = socio.idSocio
                     AND pagada = 0
+                    AND fechaInicio <= date('now', 'localtime')
                     ORDER BY fechaVencimiento ASC
                     LIMIT 1
-                
                 ), 0) AS monto,
                 (
                     SELECT fechaVencimiento
                     FROM cuota
                     WHERE cuota.idSocio = socio.idSocio
                     AND pagada = 0
+                    AND fechaInicio <= date('now', 'localtime')
                     ORDER BY fechaVencimiento ASC
                     LIMIT 1
                 ) AS fechaVencimiento
@@ -944,8 +916,8 @@ class AdminSQLiteOpenHelper(
 
 
     companion object {
-        private const val DATABASE_NAME = "ClubDeportivo.db"
-        private const val DATABASE_VERSION = 2
+        internal const val DATABASE_NAME = "ClubDeportivo.db"
+        private const val DATABASE_VERSION = 3
 
         // Tabla USUARIOS: credenciales de acceso al sistema.
         private const val CREATE_TABLE_USUARIOS = """
@@ -953,50 +925,6 @@ class AdminSQLiteOpenHelper(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 usuario TEXT UNIQUE NOT NULL,
                 contrasena TEXT NOT NULL
-            )
-        """
-
-        // Tabla SOCIOS (anterior): registro de socios de la primera versión.
-        private const val CREATE_TABLE_SOCIOS = """
-            CREATE TABLE socios (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                nombre TEXT NOT NULL,
-                apellido TEXT NOT NULL,
-                dni TEXT UNIQUE NOT NULL,
-                alias TEXT UNIQUE NOT NULL,
-                telefono TEXT,
-                apto_fisico INTEGER NOT NULL,
-                actividad TEXT,
-                fecha_alta TEXT NOT NULL,
-                estado TEXT NOT NULL
-            )
-        """
-        // Tabla NO_SOCIOS (anterior): registro de visitantes de la primera versión.
-        private const val CREATE_TABLE_NO_SOCIOS = """
-            CREATE TABLE no_socios (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                nombre TEXT NOT NULL,
-                apellido TEXT NOT NULL,
-                dni TEXT UNIQUE NOT NULL,
-                telefono TEXT,
-                actividad TEXT,
-                horario TEXT
-            )
-        """
-
-        // Tabla PAGOS (anterior): registro de pagos de la primera versión.
-        private const val CREATE_TABLE_PAGOS = """
-            CREATE TABLE pagos (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                dni_persona TEXT NOT NULL,
-                nombre_persona TEXT NOT NULL,
-                tipo_persona TEXT NOT NULL,
-                concepto TEXT NOT NULL,
-                medio_pago TEXT NOT NULL,
-                cuotas TEXT,
-                monto REAL NOT NULL,
-                fecha_pago TEXT NOT NULL,
-                fecha_vencimiento TEXT NOT NULL
             )
         """
 
@@ -1122,13 +1050,5 @@ class AdminSQLiteOpenHelper(
                 fechaVigencia TEXT NOT NULL UNIQUE
             )
         """
-
-
-
-
-
-
-
-
     }
 }

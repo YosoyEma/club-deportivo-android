@@ -1,0 +1,26 @@
+name: Pruebas
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Compilar y probar
+        run: bash ./gradlew assembleDebug testDebugUnitTest --stacktrace
+      - name: Guardar el informe
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: informe
+          path: app/build/reports/tests
