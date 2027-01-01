@@ -16,12 +16,13 @@ App para la administración de un club que necesitaba ordenar el registro de soc
 ## Reglas
 - No se puede dar de alta a un socio sin apto físico.
 - El DNI lleva 7 u 8 números y no se puede repetir.
-- La primera cuota vence un mes después del alta.
+- La primera cuota vence un mes después del alta. Al pagarla queda generada la siguiente, que se cuenta desde el vencimiento anterior: pagar tarde no regala días.
 - No se puede cobrar dos veces la misma cuota ni la misma visita.
 
 ## Cómo está hecha
 - Kotlin, con vistas XML y Material Components.
 - SQLite con `SQLiteOpenHelper`: tablas relacionadas con claves foráneas, transacciones y consultas con parámetros.
+- Contraseñas guardadas como resumen con sal (PBKDF2), no como texto.
 - Android 9 (API 28) en adelante.
 
 ## Cómo probarla
@@ -32,14 +33,16 @@ App para la administración de un club que necesitaba ordenar el registro de soc
 La app carga personas ficticias para probar los listados.
 
 ## Pruebas
-Quince casos de prueba manuales, hechos por el grupo y documentados con capturas: [resultados](docs/pruebas_tercera_entrega/resultados.md).
+**Automáticas:** el ingreso, el alta, los pagos, los vencimientos y la actualización desde la versión anterior se prueban sobre una base SQLite real, sin emulador. Corren con cada cambio en GitHub Actions o con `./gradlew testDebugUnitTest`.
+
+**Manuales:** quince casos de prueba manuales, hechos por el grupo y documentados con capturas: [resultados](docs/pruebas_tercera_entrega/resultados.md).
 
 ## Mi parte
 Diseño inicial, diagramas, conexión a la base de datos e interfaz.
 
+## Después de la entrega
+El trabajo grupal se entregó en noviembre de 2026. En enero de 2027 sumé, con ayuda de Claude: la cuota siguiente, el cifrado de contraseñas y las pruebas automáticas. También saqué el código que ya no se usaba.
+
 ## Qué mejoraría
-- Generar la cuota siguiente después de cada pago.
 - Programar la impresión: hoy el botón solo muestra un aviso.
-- Guardar las contraseñas cifradas: hoy están como texto, porque es un trabajo de práctica.
-- Sumar pruebas automáticas.
 - Repartir en clases más chicas el acceso a la base de datos.
