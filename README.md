@@ -41,7 +41,7 @@ La app carga personas ficticias para probar los listados.
 Diseño inicial, diagramas, conexión a la base de datos e interfaz.
 
 ## Después de la entrega
-El trabajo grupal se entregó en noviembre de 2026. En enero de 2027 sumé, con ayuda de Claude: la cuota siguiente, el cifrado de contraseñas y las pruebas automáticas. También saqué el código que ya no se usaba.
+La versión del grupo es de noviembre de 2026. En enero de 2027 sumé, con ayuda de Claude: la cuota siguiente, el cifrado de contraseñas y las pruebas automáticas. También saqué el código que ya no se usaba.
 
 ## Qué mejoraría
 - Programar la impresión: hoy el botón solo muestra un aviso.
